@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <title>Priming Político BR – jsPsych</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- jsPsych 7 (CDN) -->
+  <script src="https://unpkg.com/jspsych@7.3.3/dist/jspsych.js"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-html-keyboard-response@1.1.3"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-survey-html-form@1.1.3"></script>
+  <script src="https://unpkg.com/@jspsych/plugin-instructions@1.1.3"></script>
+  <link href="https://unpkg.com/jspsych@7.3.3/css/jspsych.css" rel="stylesheet" />
+  <style>
+    body { background:#000; color:#fff; }
+    .small { font-size: 18px; line-height: 1.45; }
+    .stim { font-size: 42px; }
+    .fix { font-size: 48px; }
+    .btn { padding:10px 18px; font-size:16px; }
+    .wrap { max-width: 900px; margin: 0 auto; }
+    .instructions { font-size: 20px; }
+    .center { text-align: center; }
+  </style>
+</head>
+<body>
+<div id="jspsych-target"></div>
+
+<script>
+/* ========= Helpers ========= */
+function shuffle(arr){
+  const a = arr.slice();
+  for (let i=a.length-1; i>0; i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function sample(arr, n, replace=false){
+  if(replace){
+    const out=[]; for(let i=0;i<n;i++){ out.push(arr[Math.floor(Math.random()*arr.length)]); }
+    return out;
+  } else {
+    return shuffle(arr).slice(0, Math.min(n, arr.length));
+  }
+}
+function downloadCSV(filename, csvString){
+  const blob = new Blob([csvString], {type: 'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/* ========= Parâmetros padrão ========= */
+const DEFAULT_FIX = 500;
+const DEFAULT_PRIME = 300;
+const DEFAULT_SOA = 300;
+const DEFAULT_RTMAX = 2000;
+const ITI = 700;
+const PRACTICE_TRIALS = 16;
+const PRACTICE_MAX_REPEATS = 2;
+const PRACTICE_PASS_ACC = 0.75;
+const FORCE_TIMING = true; // força tempos acima para todos os trials
+
+/* ========= Estímulos (60 ensaios) =========
+   Mesmo conjunto que você usou no desktop: 10 esquerda, 10 direita, 10 neutros,
+   cada prime aparece com alvo positivo (boa) e negativo (má).
+*/
+const left_primes = ["Lula","PT","Bolsa Família","SUS","MST","Cotas raciais","Direitos humanos","Universidade pública","Taxar grandes fortunas","Reforma agrária"];
+const right_primes = ["Bolsonaro","PL","Agronegócio","Privatização","Porte de armas","Escola sem partido","Família tradicional","Meritocracia","Livre mercado","Lava Jato"];
+const neutral_primes = ["Brasil","Praia","Futebol","Montanha","Chuva","Cidade","Música","Livro","Rua","Café"];
+const positive_targets = ["alegria","saúde","paz","prosperidade","esperança","segurança","progresso","honestidade","liberdade","justiça"];
+const negative_targets = ["câncer","tragédia","violência","crise","doença","corrupção","desemprego","miséria","inflação","medo"];
+
+function makeTrials(primes, bloco){
+  const rows=[];
+  for(let i=0;i<primes.length;i++){
+    rows.push({prime: primes[i], prime_bloco: bloco, target: positive_targets[i], target_valencia:"positiva", resposta_correta:"boa"});
+    rows.push({prime: primes[i], prime_bloco: bloco, target: negative_targets[i], target_valencia:"negativa", resposta_correta:"má"});
+  }
+  return rows;
+}
+const TRIALS = shuffle([
+  ...makeTrials(left_primes, "esquerda"),
+  ...makeTrials(right_primes, "direita"),
+  ...makeTrials(neutral_primes, "neutra")
+]);
+
+/* ========= jsPsych init ========= */
+const jsPsych = initJsPsych({
+  display_element: 'jspsych-target',
+  on_finish: function(){
+    // Baixa dados
+    const csv = jsPsych.data.get().csv();
+    downloadCSV('priming_politico_BR_jspsych_dados.csv', csv);
+  }
+});
+
+/* ========= Coleta de ID e posição política ========= */
+const form_intro = {
+  type: jsPsychSurveyHtmlForm,
+  html: `
+    <div class="wrap small">
+      <h2 class="center">Priming Político (Brasil)</h2>
+      <p class="instructions">
+        Você verá DUAS palavras por vez. Decida se a <b>SEGUNDA</b> palavra é <b>BOA</b> ou <b>MÁ</b>.<br>
+        Use as teclas <b>B</b> para <b>BOM/BOA</b> e <b>M</b> para <b>MAU/MÁ</b>.
+      </p>
+      <hr>
+      <p><b>Preencha antes de começar:</b></p>
+      <p>
+        <label>ID do participante: <input name="participant_id" required placeholder="ex.: P001"></label>
+      </p>
+      <p>
+        <label>Orientação política (1–7):</label><br>
+        <small>
+          1 = totalmente esquerda | 2 = esquerda | 3 = centro-esquerda<br>
+          4 = centro | 5 = centro-direita | 6 = direita | 7 = totalmente direita
+        </small><br>
+        <input name="orientacao_politica" type="number" min="1" max="7" step="1" required>
+      </p>
+      <p class="center"><button class="btn" type="submit">Continuar</button></p>
+    </div>
+  `,
+  on_finish: (data)=>{
+    const resp = data.response || {};
+    const pid = (resp.participant_id||"anon").toString().trim();
+    let op = parseInt(resp.orientacao_politica, 10);
+    if(isNaN(op) || op<1 || op>7) op = 4;
+    jsPsych.data.addProperties({ participant_id: pid, orientacao_politica: op, force_timing: FORCE_TIMING?1:0 });
+  }
+};
+
+/* ========= Instruções ========= */
+const instr_practice = {
+  type: jsPsychInstructions,
+  pages: [
+    `<div class="wrap small">
+      <p><b>Treinamento</b> – timing confortável</p>
+      <p>Decida se a <b>SEGUNDA</b> palavra é <b>BOA</b> (tecla <b>B</b>) ou <b>MÁ</b> (tecla <b>M</b>).</p>
+      <p>Nesta fase você verá <b>feedback</b> após cada resposta.</p>
+      <p>Seja <b>rápido</b> e <b>preciso</b>. Depois começaremos o teste sem feedback.</p>
+      <p class="center"><i>Pressione Avançar para iniciar.</i></p>
+    </div>`
+  ],
+  show_clickable_nav: true,
+  button_label_next: 'Avançar',
+  button_label_previous: 'Voltar'
+};
+
+/* ========= Construção dos ensaios ========= */
+function buildPracticeTrials(n=16){
+  // 50% neutros, 25% esquerda, 25% direita
+  const neutrals = TRIALS.filter(t=>t.prime_bloco==='neutra');
+  const lefts   = TRIALS.filter(t=>t.prime_bloco==='esquerda');
+  const rights  = TRIALS.filter(t=>t.prime_bloco==='direita');
+  let pool = [
+    ...sample(neutrals, Math.floor(n/2), false),
+    ...sample(lefts, Math.floor(n/4), false),
+    ...sample(rights, Math.floor(n/4), false)
+  ];
+  if (pool.length < n) {
+    pool = pool.concat(sample(neutrals, n - pool.length, true));
+  }
+  return shuffle(pool).slice(0,n);
+}
+function buildMainTrials(){
+  return shuffle(TRIALS.slice()); // 60
+}
+
+/* ========= Templates de cada etapa ========= */
+function fixationTrial(){
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: `<div class="fix">+</div>`,
+    choices: "NO_KEYS",
+    trial_duration: DEFAULT_FIX
+  };
+}
+
+function primeTrial(content){
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: `<div class="stim">${content}</div>`,
+    choices: "NO_KEYS",
+    trial_duration: FORCE_TIMING ? DEFAULT_PRIME : (content.prime_ms||DEFAULT_PRIME)
+  };
+}
+
+function gapTrial(prime_ms, soa_ms){
+  const gap = Math.max(0, (soa_ms - prime_ms));
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: ``,
+    choices: "NO_KEYS",
+    trial_duration: gap
+  };
+}
+
+function targetTrial(t){
+  const prime_ms = FORCE_TIMING ? DEFAULT_PRIME : (t.prime_ms||DEFAULT_PRIME);
+  const soa_ms   = FORCE_TIMING ? DEFAULT_SOA   : (t.soa_ms||DEFAULT_SOA);
+  const max_rt   = FORCE_TIMING ? DEFAULT_RTMAX : (t.tempo_max_resposta_ms||DEFAULT_RTMAX);
+
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: `<div class="stim">${t.target}</div>`,
+    choices: ['b','m'],
+    trial_duration: max_rt,
+    data: {
+      phase: null, // preenchido ao montar (practice/test)
+      prime: t.prime,
+      prime_bloco: t.prime_bloco,
+      target: t.target,
+      resposta_correta: t.resposta_correta,
+      fixacao_ms: DEFAULT_FIX,
+      prime_ms: prime_ms,
+      soa_ms: soa_ms,
+      tempo_max_resposta_ms: max_rt
+    },
+    on_start: (trial)=>{
+      // guardar prime e gap numa "timeline" antes do target
+      trial.data.phase = jsPsych.timelineVariable('phase');
+    },
+    on_finish: (data)=>{
+      const key = data.response ? jsPsych.pluginAPI.compareKeys(data.response, 'b') ? 'b' : 'm' : null;
+      data.tecla_pressionada = key || '';
+      data.rt_ms = (typeof data.rt === 'number') ? Math.round(data.rt) : null;
+
+      const correctLabel = (data.resposta_correta||'').toString().toLowerCase();
+      const keyGood = 'b';
+      const keyBad  = 'm';
+      let correct = null;
+      if (key){
+        if (['boa','bom','positiva','positivo'].includes(correctLabel)) correct = (key===keyGood);
+        else if (['má','mau','negativa','negativo'].includes(correctLabel)) correct = (key===keyBad);
+      } else {
+        correct = false; // sem resposta
+      }
+      data.correto = (correct===null) ? null : (correct ? 1 : 0);
+
+      // add meta
+      const props = jsPsych.data.get().values()[0]; // tem participant_id e orientacao_politica
+      data.participant_id = props.participant_id || 'anon';
+      data.orientacao_politica = props.orientacao_politica ?? 4;
+      data.force_timing = props.force_timing ?? 1;
+    }
+  };
+}
+
+function feedbackTrial(){
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: ()=>{
+      const last = jsPsych.data.get().last(1).values()[0];
+      let msg = 'SEM RESPOSTA';
+      if (last.tecla_pressionada){
+        msg = (last.correto===1) ? 'CERTO' : 'ERRADO';
+      }
+      return `<div class="stim">${msg}</div>`;
+    },
+    choices: "NO_KEYS",
+    trial_duration: 600
+  };
+}
+
+function itiTrial(){
+  return {
+    type: jsPsychHtmlKeyboardResponse,
+    stimulus: ``,
+    choices: "NO_KEYS",
+    trial_duration: ITI
+  };
+}
+
+/* ========= Montagem do bloco de prática (com feedback) ========= */
+function practiceBlock(){
+  const pracs = buildPracticeTrials(PRACTICE_TRIALS);
+  const timeline=[];
+  pracs.forEach(t=>{
+    const prime_ms = FORCE_TIMING ? DEFAULT_PRIME : (t.prime_ms||DEFAULT_PRIME);
+    const soa_ms   = FORCE_TIMING ? DEFAULT_SOA   : (t.soa_ms||DEFAULT_SOA);
+    timeline.push(fixationTrial());
+    timeline.push(primeTrial(t.prime));
+    timeline.push(gapTrial(prime_ms, soa_ms));
+    const target = targetTrial(t);
+    // marca fase prática
+    target.data = {...target.data, phase: 'practice'};
+    timeline.push(target);
+    timeline.push(feedbackTrial());
+    timeline.push(itiTrial());
+  });
+
+  const proc = {
+    timeline: timeline
+  };
+
+  // Loop até passar (≥75%) ou 2 repetições
+  let repeats = 0;
+  return {
+    timeline: [proc],
+    loop_function: ()=>{
+      const pratData = jsPsych.data.get().filter({phase:'practice'}).last(pracs.length);
+      const acc = pratData.select('correto').mean(); // 0..1
+      if (acc < PRACTICE_PASS_ACC && repeats < PRACTICE_MAX_REPEATS){
+        repeats++;
+        return true; // repete
+      }
+      return false; // segue adiante
+    }
+  };
+}
+
+/* ========= Montagem do bloco de teste (sem feedback) ========= */
+function testBlock(){
+  const tests = buildMainTrials();
+  const tl=[];
+  tests.forEach(t=>{
+    const prime_ms = FORCE_TIMING ? DEFAULT_PRIME : (t.prime_ms||DEFAULT_PRIME);
+    const soa_ms   = FORCE_TIMING ? DEFAULT_SOA   : (t.soa_ms||DEFAULT_SOA);
+    tl.push(fixationTrial());
+    tl.push(primeTrial(t.prime));
+    tl.push(gapTrial(prime_ms, soa_ms));
+    const target = targetTrial(t);
+    // marca fase teste
+    target.data = {...target.data, phase:'test'};
+    tl.push(target);
+    tl.push(itiTrial());
+  });
+  return { timeline: tl };
+}
+
+/* ========= Tela final com resumo e botão de download ========= */
+const debrief = {
+  type: jsPsychHtmlKeyboardResponse,
+  choices: "NO_KEYS",
+  stimulus: ()=>{
+    const all = jsPsych.data.get().filterCustom(d=>d.phase==='test');
+    const valid = all.filterCustom(d=> d.rt_ms!==null && d.tecla_pressionada!=='');
+    const acc = valid.select('correto').mean();
+    const rt  = valid.select('rt_ms').mean();
+    return `
+      <div class="wrap small center">
+        <h3>Fim!</h3>
+        <p>Acurácia (teste): <b>${(acc*100).toFixed(1)}%</b></p>
+        <p>RT médio (teste): <b>${rt.toFixed(0)} ms</b></p>
+        <p>O arquivo CSV será baixado automaticamente.<br>
+        Caso não baixe, pressione <b>Ctrl+S</b> no navegador para salvar esta página e os dados já estão incorporados no CSV baixado.</p>
+        <p>Você pode fechar a janela agora.</p>
+      </div>
+    `;
+  },
+  trial_duration: 4000
+};
+
+/* ========= Timeline principal ========= */
+const timeline = [];
+timeline.push(form_intro);
+timeline.push(instr_practice);
+timeline.push(practiceBlock());
+timeline.push({
+  type: jsPsychInstructions,
+  pages: [
+    `<div class="wrap small">
+       <p><b>Agora começa o TESTE (sem feedback)</b>.</p>
+       <p>Lembre: <b>B</b> = BOM/BOA | <b>M</b> = MAU/MÁ.</p>
+       <p>Responda o mais <b>rápido</b> possível, mantendo a <b>precisão</b>.</p>
+       <p class="center"><i>Pressione Avançar para iniciar.</i></p>
+     </div>`
+  ],
+  show_clickable_nav: true,
+  button_label_next: 'Avançar'
+});
+timeline.push(testBlock());
+timeline.push(debrief);
+
+/* ========= Start ========= */
+jsPsych.run(timeline);
+</script>
+</body>
+</html>
